@@ -1,0 +1,307 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Suivi des habitudes</title>
+<style>
+:root{--bg:#fff;--card:#f7f7f5;--tx:#37352f;--mu:#8a8883;--bd:#e6e5e1;--ac:#2f9e6e;--warn:#c4621a}
+:root[data-t="dark"]{--bg:#191919;--card:#232323;--tx:#e6e6e4;--mu:#8d8d8a;--bd:#353535;--ac:#46c28c;--warn:#e8934f}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--bg);color:var(--tx);font:14px/1.4 -apple-system,"Segoe UI",Roboto,sans-serif;padding:12px}
+button,input,textarea,select{font:inherit;color:inherit}
+button{background:var(--card);border:1px solid var(--bd);border-radius:6px;padding:5px 10px;cursor:pointer}
+button.on{background:var(--ac);border-color:var(--ac);color:#fff}
+button:disabled{opacity:.3;cursor:default}
+.row{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
+.sp{flex:1}
+h3{font-size:13px;margin:16px 0 8px}
+.card{background:var(--card);border-radius:8px;padding:10px}
+.kpis{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.kpis b{display:block;font-size:22px}
+.kpis span,.mu{color:var(--mu);font-size:12px}
+table{width:100%;border-collapse:collapse;table-layout:fixed}
+th,td{text-align:center;padding:4px 1px;border-bottom:1px solid var(--bd)}
+th{font-weight:500;color:var(--mu);font-size:11px}
+th.now{color:var(--ac);font-weight:700}
+td.n,th.n{text-align:left;width:34%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.c{width:26px;height:26px;padding:0;background:transparent}
+.c.on{background:var(--ac)}
+svg{width:100%;height:auto;display:block}
+svg text{fill:var(--mu);font-size:9px}
+.line{display:grid;grid-template-columns:minmax(90px,30%) 1fr 74px;gap:8px;align-items:center;margin:6px 0}
+.track{height:8px;background:var(--bd);border-radius:4px;overflow:hidden}
+.fill{height:100%;background:var(--ac)}
+.heat{display:grid;grid-template-columns:repeat(7,1fr);gap:3px;max-width:280px}
+.heat div{aspect-ratio:1;border-radius:4px;background:var(--bd);position:relative;font-size:10px;display:flex;align-items:center;justify-content:center}
+.heat i{position:absolute;inset:0;border-radius:4px;background:var(--ac)}
+.heat span{position:relative}
+input,textarea,select{background:var(--bg);border:1px solid var(--bd);border-radius:6px;padding:5px 8px}
+textarea{width:100%;height:80px;font:11px monospace}
+#st{font-size:12px;color:var(--mu)}
+#st.bad{color:var(--warn)}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<div class="row">
+  <button data-v="check" class="on">Cocher</button>
+  <button data-v="stats">Graphiques</button>
+  <button data-v="conf">Réglages</button>
+  <span class="sp"></span>
+  <button id="theme" title="Clair / sombre">◐</button>
+</div>
+<div class="row" id="nav">
+  <button id="prev">‹</button><button id="next">›</button><button id="todayBtn">Aujourd'hui</button>
+  <b id="label"></b><span class="sp"></span>
+  <span id="mode" hidden><button data-m="week" class="on">Semaine</button> <button data-m="month">Mois</button></span>
+</div>
+
+<section id="check"></section>
+<section id="stats" hidden></section>
+<section id="conf" hidden>
+  <div id="list"></div>
+  <div class="row"><input id="newName" placeholder="Nouvelle habitude" maxlength="40"><button id="add">Ajouter</button></div>
+  <h3>Synchronisation</h3>
+  <div class="row"><input id="url" placeholder="URL du script (finit par /exec)"><input id="sk" type="password" placeholder="Clé secrète"><button id="link">Connecter</button></div>
+  <h3>Sauvegarde de secours</h3>
+  <p class="mu">« Copier » puis colle le code dans un bloc de code Notion. Pour restaurer : colle-le ici puis « Restaurer » (remplace tout).</p>
+  <textarea id="io"></textarea>
+  <div class="row"><button id="exp">Copier</button><button id="imp">Restaurer</button><span id="msg" class="mu"></span></div>
+</section>
+<p id="st"></p>
+
+<script>
+const KEY='habits-milo-v1';
+const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
+const key=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+const day=(d,n)=>new Date(d.getFullYear(),d.getMonth(),d.getDate()+n);
+const today=()=>day(new Date(),0);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const defaults=()=>({habits:[
+  {id:'a',name:'Maths EPFL (45 min)',goal:5},
+  {id:'b',name:'Physique-Chimie',goal:4},
+  {id:'c',name:'Anglais (20 min)',goal:3},
+  {id:'d',name:'Sport',goal:3},
+  {id:'e',name:'Couché avant 23 h',goal:6}],
+  done:{},start:key(today()),theme:null,saved:null});
+const valid=x=>x&&Array.isArray(x.habits)&&x.habits.every(h=>h&&typeof h.id==='string'&&typeof h.name==='string'&&h.goal>=1&&h.goal<=7)&&x.done&&typeof x.done==='object';
+
+let S=defaults(), storageOK=true, view='check', mode='week', ref=today();
+try{
+  const raw=localStorage.getItem(KEY);
+  if(raw){const x=JSON.parse(raw); if(valid(x))S=x;}
+  localStorage.setItem(KEY+'-t','1'); localStorage.removeItem(KEY+'-t');
+}catch(e){storageOK=false}
+const found=S.saved;
+
+function save(push=true){
+  if(push)later();
+  S.saved=new Date().toLocaleString('fr-FR');
+  try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){storageOK=false}
+  status();
+}
+function status(){
+  const el=$('#st');
+  el.className=storageOK?'':'bad';
+  if(syncMsg){el.className=syncMsg[0]==='⚠'?'bad':'';el.textContent=syncMsg;return}
+  el.textContent=!storageOK?'⚠ Sauvegarde bloquée ici : tout sera perdu au rechargement.'
+    :found?'Données retrouvées au chargement (du '+found+').'
+    :S.saved?'Enregistré. Recharge la page pour vérifier que ça reste.':'Aucune donnée enregistrée pour le moment.';
+}
+const has=(k,id)=>(S.done[k]||[]).includes(id);
+function toggle(k,id){
+  const a=new Set(S.done[k]||[]);
+  a.has(id)?a.delete(id):a.add(id);
+  S.done[k]=[...a];
+  (S.t=S.t||{})[k+'|'+id]=Date.now();
+  if(k<S.start)S.start=k;
+  save(); render();
+}
+function days(){
+  if(mode==='week'||view==='check'){
+    const m=day(ref,-((ref.getDay()+6)%7));
+    return [...Array(7)].map((_,i)=>day(m,i));
+  }
+  const n=new Date(ref.getFullYear(),ref.getMonth()+1,0).getDate();
+  return [...Array(n)].map((_,i)=>new Date(ref.getFullYear(),ref.getMonth(),i+1));
+}
+/* jours qui comptent : entre le début du suivi et aujourd'hui */
+const counted=ds=>ds.filter(d=>key(d)>=S.start&&key(d)<=key(today()));
+function score(ds){
+  const c=counted(ds);
+  if(!c.length||!S.habits.length)return null;
+  const rows=S.habits.map(h=>{
+    const n=c.filter(d=>has(key(d),h.id)).length;
+    const exp=Math.max(1,Math.round(h.goal*c.length/7));
+    return {h,n,exp,p:Math.min(1,n/exp)};
+  });
+  return {rows,total:rows.reduce((s,r)=>s+r.p,0)/rows.length};
+}
+const dayPct=d=>S.habits.length?S.habits.filter(h=>has(key(d),h.id)).length/S.habits.length:0;
+function streak(id){
+  let d=today(), n=0;
+  if(!has(key(d),id))d=day(d,-1);
+  while(has(key(d),id)){n++;d=day(d,-1)}
+  return n;
+}
+function renderCheck(ds){
+  const t=key(today());
+  $('#check').innerHTML='<table><tr><th class="n">Habitude</th>'+
+    ds.map(d=>`<th class="${key(d)===t?'now':''}">${'DLMMJVS'[d.getDay()]}<br>${d.getDate()}</th>`).join('')+'</tr>'+
+    S.habits.map(h=>`<tr><td class="n" title="${esc(h.name)}">${esc(h.name)}<div class="mu">${ds.filter(d=>has(key(d),h.id)).length}/${h.goal} · 🔥${streak(h.id)}</div></td>`+
+      ds.map(d=>{const k=key(d),on=has(k,h.id);return `<td><button class="c ${on?'on':''}" data-k="${k}" data-id="${esc(h.id)}" aria-label="${esc(h.name)} ${k}" ${k>t?'disabled':''}>${on?'✓':''}</button></td>`}).join('')+'</tr>').join('')+'</table>';
+}
+function chart(ds){
+  const W=600,H=150,w=W/ds.length;
+  let s=`<svg viewBox="0 0 ${W} ${H+16}" role="img" aria-label="Pourcentage d'habitudes faites par jour">`;
+  [0,.5,1].forEach(v=>{const y=H-v*(H-12);s+=`<line x1="0" x2="${W}" y1="${y}" y2="${y}" stroke="var(--bd)"/><text x="0" y="${y-2}">${v*100}%</text>`});
+  ds.forEach((d,i)=>{
+    const h=dayPct(d)*(H-12);
+    s+=`<rect x="${i*w+w*.18}" y="${H-h}" width="${w*.64}" height="${h}" rx="2" fill="var(--ac)"><title>${d.toLocaleDateString('fr-FR')} : ${Math.round(dayPct(d)*100)}%</title></rect>`;
+    if(ds.length<=7||i%5===0)s+=`<text x="${i*w+w/2}" y="${H+12}" text-anchor="middle">${d.getDate()}</text>`;
+  });
+  return s+'</svg>';
+}
+function renderStats(ds){
+  const cur=score(ds);
+  const prevDays=mode==='week'?ds.map(d=>day(d,-7))
+    :[...Array(new Date(ref.getFullYear(),ref.getMonth(),0).getDate())].map((_,i)=>new Date(ref.getFullYear(),ref.getMonth()-1,i+1));
+  const old=score(prevDays);
+  if(!cur){$('#stats').innerHTML='<p class="mu">Pas de données sur cette période.</p>';return}
+  const diff=old?Math.round(cur.total*100)-Math.round(old.total*100):null;
+  const weak=[...cur.rows].sort((a,b)=>a.p-b.p)[0];
+  let html=`<div class="kpis">
+    <div class="card"><b>${Math.round(cur.total*100)}%</b><span>des objectifs tenus</span></div>
+    <div class="card"><b>${diff===null?'—':(diff>0?'+':'')+diff}</b><span>points vs période d'avant</span></div>
+    <div class="card"><b>${cur.rows.reduce((s,r)=>s+r.n,0)}</b><span>coches</span></div></div>
+    <h3>Jour par jour</h3>${chart(ds)}<h3>Par habitude</h3>`+
+    cur.rows.map(r=>`<div class="line"><span>${esc(r.h.name)}</span><div class="track"><div class="fill" style="width:${r.p*100}%"></div></div><span class="mu">${r.n}/${r.exp}</span></div>`).join('')+
+    (weak.p<1?`<p class="card">Point faible : <b>${esc(weak.h.name)}</b>. Fixe une heure et un lieu précis pour la prochaine fois.</p>`:'<p class="card">Tous les objectifs sont tenus. Tu peux en durcir un.</p>');
+  if(mode==='month'){
+    html+='<h3>Calendrier</h3><div class="heat">'+'<div style="background:none"></div>'.repeat((ds[0].getDay()+6)%7)+
+      ds.map(d=>`<div><i style="opacity:${dayPct(d)}"></i><span>${d.getDate()}</span></div>`).join('')+'</div>';
+  }
+  $('#stats').innerHTML=html;
+}
+function renderConf(){
+  $('#list').innerHTML=S.habits.map((h,i)=>`<div class="row"><input data-i="${i}" data-f="name" value="${esc(h.name)}" maxlength="40">
+    <select data-i="${i}" data-f="goal">${[1,2,3,4,5,6,7].map(n=>`<option value="${n}" ${n==h.goal?'selected':''}>${n}× / sem.</option>`).join('')}</select>
+    <button data-del="${i}">Supprimer</button></div>`).join('');
+}
+function render(){
+  const dark=S.theme?S.theme==='dark':matchMedia('(prefers-color-scheme: dark)').matches;
+  document.documentElement.dataset.t=dark?'dark':'light';
+  const ds=days();
+  ['check','stats','conf'].forEach(v=>$('#'+v).hidden=v!==view);
+  $$('[data-v]').forEach(b=>b.classList.toggle('on',b.dataset.v===view));
+  $$('[data-m]').forEach(b=>b.classList.toggle('on',b.dataset.m===mode));
+  $('#nav').hidden=view==='conf';
+  $('#mode').hidden=view!=='stats';
+  const f={day:'numeric',month:'short'};
+  $('#label').textContent=view==='stats'&&mode==='month'
+    ?ref.toLocaleDateString('fr-FR',{month:'long',year:'numeric'})
+    :ds[0].toLocaleDateString('fr-FR',f)+' – '+ds[6].toLocaleDateString('fr-FR',{...f,year:'numeric'});
+  if(view==='check')renderCheck(ds);
+  if(view==='stats')renderStats(ds);
+  if(view==='conf')renderConf();
+  status();
+}
+function move(n){
+  ref=view==='stats'&&mode==='month'?new Date(ref.getFullYear(),ref.getMonth()+n,1):day(ref,7*n);
+  render();
+}
+document.addEventListener('click',e=>{
+  const b=e.target.closest('button'); if(!b)return;
+  const d=b.dataset;
+  if(d.v){view=d.v;render()}
+  else if(d.m){mode=d.m;render()}
+  else if(d.k)toggle(d.k,d.id);
+  else if(d.del!==undefined){
+    if(b.textContent!=='Sûr ?'){b.textContent='Sûr ?';return}
+    S.habits.splice(+d.del,1);S.habitsAt=Date.now();save();render();
+  }
+});
+$('#prev').onclick=()=>move(-1);
+$('#next').onclick=()=>move(1);
+$('#todayBtn').onclick=()=>{ref=today();render()};
+$('#theme').onclick=()=>{S.theme=document.documentElement.dataset.t==='dark'?'light':'dark';save(false);render()};
+$('#list').addEventListener('change',e=>{
+  const {i,f}=e.target.dataset, v=e.target.value.trim();
+  if(v)S.habits[i][f]=f==='goal'?+v:v;
+  S.habitsAt=Date.now();save();render();
+});
+$('#add').onclick=()=>{
+  const name=$('#newName').value.trim(); if(!name)return;
+  S.habits.push({id:'h'+Date.now(),name,goal:7});
+  $('#newName').value='';S.habitsAt=Date.now();save();render();
+};
+$('#exp').onclick=()=>{
+  const io=$('#io'); io.value=JSON.stringify(S); io.select();
+  let ok=false; try{ok=document.execCommand('copy')}catch(e){}
+  $('#msg').textContent=ok?'Copié.':'Code sélectionné : fais Ctrl+C.';
+};
+$('#imp').onclick=()=>{
+  try{
+    const x=JSON.parse($('#io').value);
+    if(!valid(x))throw 0;
+    S=x;S.start=S.start||key(today());S.habitsAt=Date.now();save();render();$('#msg').textContent='Restauré.';
+  }catch(e){$('#msg').textContent='Code invalide.'}
+};
+
+/* --- synchronisation --- */
+const CFG=KEY+'-sync';
+let cfg=null, syncMsg='', timer=null, busy=false, again=false;
+try{cfg=JSON.parse(localStorage.getItem(CFG))}catch(e){}
+function later(){if(cfg){clearTimeout(timer);timer=setTimeout(sync,800)}}
+async function call(body){
+  const r=await fetch(cfg.url,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({key:cfg.sk,...body})});
+  const j=await r.json();
+  if(!j.ok)throw new Error(j.error||'erreur');
+  return j;
+}
+/* case par case : la modification la plus récente gagne */
+function merge(L,R){
+  if(!R||!valid(R))return L;
+  const lt=L.t||{}, rt=R.t||{}, t={}, done={};
+  const cells=new Set([...Object.keys(lt),...Object.keys(rt)]);
+  for(const X of [L,R])for(const k in X.done)for(const id of X.done[k])cells.add(k+'|'+id);
+  for(const c of cells){
+    const [k,id]=c.split('|'), a=lt[c]||0, b=rt[c]||0;
+    const inL=(L.done[k]||[]).includes(id), inR=(R.done[k]||[]).includes(id);
+    if(a||b)t[c]=Math.max(a,b);
+    if(a>b?inL:b>a?inR:(inL||inR))(done[k]=done[k]||[]).push(id);
+  }
+  const src=(L.habitsAt||0)>(R.habitsAt||0)?L:R;
+  return {...L,habits:src.habits,habitsAt:src.habitsAt||0,done,t,start:L.start<R.start?L.start:R.start};
+}
+async function sync(){
+  if(!cfg)return;
+  if(busy){again=true;return}
+  busy=true;syncMsg='Synchronisation…';status();
+  try{
+    const {state}=await call({});
+    S=merge(S,state);
+    await call({state:S});
+    syncMsg='Synchronisé à '+new Date().toLocaleTimeString('fr-FR')+'.';
+    save(false);
+    if(view!=='conf')render();
+  }catch(e){syncMsg='⚠ Pas synchronisé ('+e.message+'). Les coches restent sur cet appareil.'}
+  busy=false;status();
+  if(again){again=false;sync()}
+}
+$('#link').onclick=()=>{
+  const url=$('#url').value.trim(), sk=$('#sk').value;
+  if(!url.startsWith('https://')||!sk){$('#msg').textContent='URL et clé obligatoires.';return}
+  cfg={url,sk};
+  try{localStorage.setItem(CFG,JSON.stringify(cfg))}catch(e){}
+  sync();
+};
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)sync()});
+setInterval(()=>{if(!document.hidden)sync()},60000);
+if(cfg){$('#url').value=cfg.url;$('#sk').value=cfg.sk}
+render();
+sync();
+</script>
+</body>
+</html>
