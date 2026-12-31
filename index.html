@@ -154,13 +154,21 @@ function renderCheck(ds){
 }
 function chart(ds){
   const W=600,H=150,w=W/ds.length;
-  let s=`<svg viewBox="0 0 ${W} ${H+16}" role="img" aria-label="Pourcentage d'habitudes faites par jour">`;
+  let s=`<svg viewBox="0 -4 ${W} ${H+20}" role="img" aria-label="Pourcentage d'habitudes faites par jour">`;
   [0,.5,1].forEach(v=>{const y=H-v*(H-12);s+=`<line x1="0" x2="${W}" y1="${y}" y2="${y}" stroke="var(--bd)"/><text x="0" y="${y-2}">${v*100}%</text>`});
+  /* courbe : uniquement les jours suivis, jusqu'à aujourd'hui */
+  const pts=[];
   ds.forEach((d,i)=>{
-    const h=dayPct(d)*(H-12);
-    s+=`<rect x="${i*w+w*.18}" y="${H-h}" width="${w*.64}" height="${h}" rx="2" fill="var(--ac)"><title>${d.toLocaleDateString('fr-FR')} : ${Math.round(dayPct(d)*100)}%</title></rect>`;
-    if(ds.length<=7||i%5===0)s+=`<text x="${i*w+w/2}" y="${H+12}" text-anchor="middle">${d.getDate()}</text>`;
+    const x=i*w+w/2;
+    if(ds.length<=7||i%5===0)s+=`<text x="${x}" y="${H+12}" text-anchor="middle">${d.getDate()}</text>`;
+    if(counted([d]).length)pts.push({x,y:H-dayPct(d)*(H-12),d});
   });
+  if(pts.length){
+    const line=pts.map(p=>p.x+','+p.y).join(' ');
+    s+=`<polygon points="${pts[0].x},${H} ${line} ${pts[pts.length-1].x},${H}" fill="var(--ac)" opacity=".12"/>`;
+    s+=`<polyline points="${line}" fill="none" stroke="var(--ac)" stroke-width="2" stroke-linejoin="round"/>`;
+    pts.forEach(p=>s+=`<circle cx="${p.x}" cy="${p.y}" r="3" fill="var(--ac)"><title>${p.d.toLocaleDateString('fr-FR')} : ${Math.round(dayPct(p.d)*100)}%</title></circle>`);
+  }
   return s+'</svg>';
 }
 function renderStats(ds){
